@@ -51,7 +51,7 @@ public partial class MainForm : Form
         MinimizeBox = true;
         StartPosition = FormStartPosition.Manual;
         Location = new Point(50, 50);
-        Size = new Size(388, 640);
+        Size = new Size(360, 520);
         TopMost = true;
         ShowInTaskbar = true;
 
@@ -63,6 +63,9 @@ public partial class MainForm : Form
         _hotkeys.HotkeyZ += OnHotkeyZ;
 
         // recorder events
+        // Не записывать собственные клики по интерфейсу ALClicker
+        _recorder.SetOwnerWindow(this.Handle);
+
         _recorder.EventRecorded += OnRecorderEventRecorded;
         _recorder.LimitReached += OnRecorderLimitReached;
         _recorder.StateChanged += OnRecorderStateChanged;
@@ -99,6 +102,7 @@ public partial class MainForm : Form
         }
 
         StopEverything();
+        _player.StopAndWait(2000);   // дождаться окончания воспроизведения перед закрытием
         _hotkeys.Dispose();
         _recorder.Dispose();
         _player.Dispose();
@@ -203,10 +207,10 @@ public partial class MainForm : Form
         cmbSpeed.SelectedIndex = 0;
         cmbSpeed.SelectedIndexChanged += (_, _) => OnSettingsChanged();
 
-        var lblRepeats = new Label { Location = new Point(154, 8), Size = new Size(60, 18), Text = "Повторы:" };
+        var lblRepeats = new Label { Location = new Point(150, 8), Size = new Size(60, 18), Text = "Повторы:" };
         cmbRepeats = new ComboBox
         {
-            Location = new Point(216, 6), Size = new Size(110, 22),
+            Location = new Point(212, 6), Size = new Size(95, 22),
             DropDownStyle = ComboBoxStyle.DropDownList
         };
         cmbRepeats.Items.AddRange(RepeatOptions.Presets.Select(p => (object)p.ToString()).Concat(new object[] { "Произвольное…", "Бесконечно" }).ToArray());
@@ -215,7 +219,7 @@ public partial class MainForm : Form
 
         txtCustom = new TextBox
         {
-            Location = new Point(332, 6), Size = new Size(50, 22),
+            Location = new Point(312, 6), Size = new Size(46, 22),
             Enabled = false,
             Text = "1"
         };

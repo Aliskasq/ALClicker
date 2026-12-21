@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using ALClicker.Models;
@@ -22,6 +21,7 @@ public class Recorder : IDisposable
     private bool _isPlaying;        // во время воспроизведения не пишем собственные события
     private DateTime _lastEventTime;
     private readonly List<ClickEvent> _events = new();
+    private IntPtr _ownerWnd = IntPtr.Zero;   // окно ALClicker, чтобы не записывать свои клики
 
     public event Action<ClickEvent>? EventRecorded;
     public event Action<int>? LimitReached;      // количество событий
@@ -39,6 +39,11 @@ public class Recorder : IDisposable
     public IReadOnlyList<ClickEvent> Events => _events;
 
     public void SetPlaying(bool playing) => _isPlaying = playing;
+
+    /// <summary>
+    /// Указать окно ALClicker, события мыши внутри которого не записываются.
+    /// </summary>
+    public void SetOwnerWindow(IntPtr hWnd) => _ownerWnd = hWnd;
 
     public void StartRecording()
     {
@@ -81,7 +86,23 @@ public class Recorder : IDisposable
     {
         if (nCode >= 0 && _isRecording && !_isPlaying)
         {
-            var evt = ConvertEvent(wParam, lParam);
+            var info = MarshalHelper.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+
+            // Не записываем события, произошедшие внутри собственного окна ALClicker,
+            // чтобы интерфейс не зациклился на своих кликах/перемещениях.
+            if (_ownerWnd != IntPtr.Zero)
+            {
+                if (NativeMethods.GetWindowRect(_ownerWnd, out var rect))
+                {
+                    if (info.pt.X >= rect.Left && info.pt.X < rect.Right &&
+                        info.pt.Y >= rect.Top && info.pt.Y < rect.Bottom)
+                    {
+                        return NativeMethods.CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+                    }
+                }
+            }
+
+            var evt = ConvertEvent(wParam, info);
             if (evt != null)
             {
                 lock (_lock)
@@ -109,10 +130,9 @@ public class Recorder : IDisposable
         return NativeMethods.CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
     }
 
-    private static ClickEvent? ConvertEvent(IntPtr wParam, IntPtr lParam)
+    private static ClickEvent? ConvertEvent(IntPtr wParam, NativeMethods.MSLLHOOKSTRUCT info)
     {
         var msg = (int)wParam;
-        var info = MarshalHelper.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
 
         return msg switch
         {

@@ -55,6 +55,18 @@ public class Player : IDisposable
         _cts?.Cancel();
     }
 
+    /// <summary>
+    /// Отменить воспроизведение и дождаться завершения задачи (максимум timeoutMs).
+    /// Безопасно вызывать перед Dispose, чтобы не уничтожить CancellationTokenSource
+    /// до окончания работы Task.Delay внутри задачи.
+    /// </summary>
+    public bool StopAndWait(int timeoutMs = 2000)
+    {
+        Stop();
+        if (_playTask == null) return true;
+        return _playTask.Wait(timeoutMs);
+    }
+
     private async Task RunLoop(IReadOnlyList<ClickEvent> events, double speed,
         RepeatMode repeatMode, int repeatCount, CancellationToken token)
     {
@@ -208,7 +220,7 @@ public class Player : IDisposable
 
     public void Dispose()
     {
-        Stop();
+        StopAndWait(2000);      // дождемся завершения задачи перед уничтожением токена
         _cts?.Dispose();
         GC.SuppressFinalize(this);
     }
