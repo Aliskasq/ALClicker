@@ -1,0 +1,38 @@
+name: Build ALClicker (Windows x64)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Build Windows x64 Release
+        run: dotnet build ALClicker.csproj -c Release -r win-x64
+
+      - name: Publish Windows x64 Release (self-contained, single-file)
+        run: dotnet publish ALClicker.csproj -c Release -r win-x64 --self-contained /p:PublishSingleFile=true /p:PublishReadyToRun=false
+
+      - name: Rename portable EXE to ALClicker-Portable.exe
+        run: |
+          Copy-Item "bin/Release/net9.0-windows/win-x64/publish/ALClicker.exe" "ALClicker-Portable.exe"
+
+      - name: Upload Portable EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALClicker-Portable
+          path: ALClicker-Portable.exe
+          retention-days: 30
