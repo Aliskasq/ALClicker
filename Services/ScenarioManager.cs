@@ -54,7 +54,10 @@ public class ScenarioManager : IDisposable
 
     public bool Exists(string name)
     {
-        lock (_lock) => File.Exists(PathFor(name));
+        lock (_lock)
+        {
+            return File.Exists(PathFor(name));
+        }
     }
 
     /// <summary>
@@ -124,7 +127,10 @@ public class ScenarioManager : IDisposable
                 File.Delete(path);
                 return (true, null);
             }
-            catch (Exception ex) => (false, $"Ошибка удаления: {ex.Message}");
+            catch (Exception ex)
+            {
+                return (false, $"Ошибка удаления: {ex.Message}");
+            }
         }
     }
 
@@ -143,7 +149,10 @@ public class ScenarioManager : IDisposable
                 File.Move(oldPath, newPath);
                 return (true, null);
             }
-            catch (Exception ex) => (false, $"Ошибка переименования: {ex.Message}");
+            catch (Exception ex)
+            {
+                return (false, $"Ошибка переименования: {ex.Message}");
+            }
         }
     }
 

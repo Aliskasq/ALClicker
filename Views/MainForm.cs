@@ -19,22 +19,22 @@ public partial class MainForm : Form
     private readonly HotkeyManager _hotkeys;
 
     // UI
-    private readonly Button btnRecord;
-    private readonly Button btnStart;
-    private readonly Button btnStop;
-    private readonly Button btnNew;
-    private readonly Button btnSave;
-    private readonly Button btnRename;
-    private readonly Button btnDelete;
-    private readonly CheckBox chkTopMost;
-    private readonly ListBox lstScenarios;
-    private readonly ComboBox cmbSpeed;
-    private readonly ComboBox cmbRepeats;
-    private readonly TextBox txtCustom;
-    private readonly Label lblStatus;
-    private readonly Label lblEvents;
-    private readonly Label lblProgress;
-    private readonly Label lblHotkeys;
+    private Button btnRecord;
+    private Button btnStart;
+    private Button btnStop;
+    private Button btnNew;
+    private Button btnSave;
+    private Button btnRename;
+    private Button btnDelete;
+    private CheckBox chkTopMost;
+    private ListBox lstScenarios;
+    private ComboBox cmbSpeed;
+    private ComboBox cmbRepeats;
+    private TextBox txtCustom;
+    private Label lblStatus;
+    private Label lblEvents;
+    private Label lblProgress;
+    private Label lblHotkeys;
 
     // Состояние
     private Scenario? _editing;      // сценарий, который сейчас записывается
