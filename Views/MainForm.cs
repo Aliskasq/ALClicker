@@ -51,7 +51,7 @@ public partial class MainForm : Form
         MinimizeBox = true;
         StartPosition = FormStartPosition.Manual;
         Location = new Point(50, 50);
-        Size = new Size(360, 520);
+        Size = new Size(480, 520);
         TopMost = true;
         ShowInTaskbar = true;
 
@@ -123,16 +123,15 @@ public partial class MainForm : Form
         int y = 10;
         int x = 10;
         int w = ClientSize.Width - 20;
-        int btnH = 34;
         int gap = 8;
 
         // --- Верхняя панель: основные кнопки ---
         var pnlTop = new FlowLayoutPanel
         {
             Location = new Point(x, y),
-            Size = new Size(w, btnH + 10),
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
+            WrapContents = true,
+            AutoSize = true,
             AutoScroll = false
         };
 
@@ -356,6 +355,7 @@ public partial class MainForm : Form
         RefreshScenarioList();
         SelectScenarioByName(name);
         lblStatus.Text = "Сохранено";
+        MessageBox.Show($"Сценарий «{name}» сохранён.", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     // ---------- Воспроизведение ----------
@@ -531,6 +531,7 @@ public partial class MainForm : Form
             RefreshScenarioList();
             SelectScenarioByName(_selected.Name);
             lblStatus.Text = "Сохранено";
+            MessageBox.Show($"Сценарий «{_selected.Name}» сохранён.", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 
@@ -645,6 +646,7 @@ public partial class MainForm : Form
         Invoke(new Action(() =>
         {
             lblEvents.Text = $"Событий: {_recorder.EventCount}";
+            _editing?.Events.Add(evt);
         }));
     }
 
