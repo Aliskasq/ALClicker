@@ -29,6 +29,7 @@ public class ScenarioManager : IDisposable
         _scenariosDir = Path.Combine(appData, "ALClicker", "Scenarios");
         try { Directory.CreateDirectory(_scenariosDir); }
         catch { /* папка будет создана при первом сохранении */ }
+        DiagnosticLogger.Log("Storage", $"ScenarioManager создан. ScenariosDir={_scenariosDir}");
     }
 
     public string ScenariosDir => _scenariosDir;
@@ -46,6 +47,7 @@ public class ScenarioManager : IDisposable
                     result.Add(Path.GetFileNameWithoutExtension(file));
                 }
                 result.Sort();
+                DiagnosticLogger.Log("Storage", $"ListScenarioNames: возвращено {result.Count} имён сценариев");
                 return result;
             }
             catch { return new List<string>(); }
@@ -69,7 +71,11 @@ public class ScenarioManager : IDisposable
         lock (_lock)
         {
             var path = PathFor(name);
-            if (!File.Exists(path)) return (null, $"Сценарий «{name}» не найден.");
+            if (!File.Exists(path))
+            {
+                DiagnosticLogger.Log("Storage", $"Load: сценарий \"{name}\" не найден по пути {path}");
+                return (null, $"Сценарий «{name}» не найден.");
+            }
             try
             {
                 var json = File.ReadAllText(path);
@@ -82,10 +88,12 @@ public class ScenarioManager : IDisposable
                 if (scenario.Speed <= 0) scenario.Speed = 1.0;
                 if (scenario.RepeatCount < 1) scenario.RepeatCount = 1;
                 scenario.Name = scenario.Name.Trim();
+                DiagnosticLogger.Log("Storage", $"Load: сценарий \"{scenario.Name}\" загружен, события={scenario.Events.Count}");
                 return (scenario, null);
             }
             catch (Exception ex)
             {
+                DiagnosticLogger.Log("Storage", $"Load: ошибка чтения сценария \"{name}\": {ex.Message}");
                 return (null, $"Ошибка чтения сценария: {ex.Message}");
             }
         }
@@ -105,12 +113,16 @@ public class ScenarioManager : IDisposable
                 if (string.IsNullOrWhiteSpace(scenario.Name))
                     return (false, "Название сценария не может быть пустым.");
                 scenario.Name = scenario.Name.Trim();
+                var path = PathFor(scenario.Name);
+                DiagnosticLogger.Log("Storage", $"Save: начало записи \"{scenario.Name}\" (события={scenario.Events.Count}) в {path}");
                 var json = JsonSerializer.Serialize(scenario, JsonOptions);
-                File.WriteAllText(PathFor(scenario.Name), json);
+                File.WriteAllText(path, json);
+                DiagnosticLogger.Log("Storage", $"Save: сценарий \"{scenario.Name}\" успешно сохранён в {path}");
                 return (true, null);
             }
             catch (Exception ex)
             {
+                DiagnosticLogger.Log("Storage", $"Save: ошибка записи сценария: {ex.Message}");
                 return (false, $"Ошибка сохранения: {ex.Message}");
             }
         }
@@ -123,12 +135,18 @@ public class ScenarioManager : IDisposable
             try
             {
                 var path = PathFor(name);
-                if (!File.Exists(path)) return (false, "Файл не найден.");
+                if (!File.Exists(path))
+                {
+                    DiagnosticLogger.Log("Storage", $"Delete: файл не найден {path}");
+                    return (false, "Файл не найден.");
+                }
                 File.Delete(path);
+                DiagnosticLogger.Log("Storage", $"Delete: сценарий \"{name}\" удалён ({path})");
                 return (true, null);
             }
             catch (Exception ex)
             {
+                DiagnosticLogger.Log("Storage", $"Delete: ошибка удаления \"{name}\": {ex.Message}");
                 return (false, $"Ошибка удаления: {ex.Message}");
             }
         }
@@ -144,13 +162,23 @@ public class ScenarioManager : IDisposable
                 newName = newName.Trim();
                 var oldPath = PathFor(oldName);
                 var newPath = PathFor(newName);
-                if (!File.Exists(oldPath)) return (false, "Исходный сценарий не найден.");
-                if (File.Exists(newPath)) return (false, "Сценарий с таким названием уже существует.");
+                if (!File.Exists(oldPath))
+                {
+                    DiagnosticLogger.Log("Storage", $"Rename: исходный сценарий не найден {oldPath}");
+                    return (false, "Исходный сценарий не найден.");
+                }
+                if (File.Exists(newPath))
+                {
+                    DiagnosticLogger.Log("Storage", $"Rename: цель уже существует {newPath}");
+                    return (false, "Сценарий с таким названием уже существует.");
+                }
                 File.Move(oldPath, newPath);
+                DiagnosticLogger.Log("Storage", $"Rename: \"{oldName}\" → \"{newName}\"");
                 return (true, null);
             }
             catch (Exception ex)
             {
+                DiagnosticLogger.Log("Storage", $"Rename: ошибка переименования \"{oldName}\" → \"{newName}\": {ex.Message}");
                 return (false, $"Ошибка переименования: {ex.Message}");
             }
         }

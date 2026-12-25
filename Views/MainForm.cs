@@ -26,6 +26,7 @@ public partial class MainForm : Form
     private Button btnSave;
     private Button btnRename;
     private Button btnDelete;
+    private Button btnMinimize;
     private CheckBox chkTopMost;
     private ListBox lstScenarios;
     private ComboBox cmbSpeed;
@@ -40,6 +41,7 @@ public partial class MainForm : Form
     private Scenario? _editing;      // сценарий, который сейчас записывается
     private Scenario? _selected;     // выбранный в списке scenario
     private bool _suppressSelection;
+    private FormWindowState _lastWindowState = FormWindowState.Normal;
 
     public MainForm()
     {
@@ -78,6 +80,7 @@ public partial class MainForm : Form
         _player.Stopped += () => Invoke(new Action(OnPlaybackStopped));
 
         RefreshScenarioList();
+        DiagnosticLogger.Log("App", $"MainForm инициализирован. ScenariosDir={_scenarios.ScenariosDir}, загружено сценариев={lstScenarios.Items.Count}");
 
         lblStatus.Text = hotkeysOk ? "Готово. Горячие клавиши активны." : "Готово. Горячие клавиши не зарегистрированы (конфликт).";
         lblEvents.Text = "Событий: 0";
@@ -115,6 +118,16 @@ public partial class MainForm : Form
         base.WndProc(ref m);
         if (m.Msg == NativeMethods.WM_HOTKEY)
             _hotkeys.OnHotkey(m.WParam);
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (WindowState != _lastWindowState)
+        {
+            DiagnosticLogger.Log("Window", $"Состояние окна изменилось: {_lastWindowState} → {WindowState}");
+            _lastWindowState = WindowState;
+        }
     }
 
     // ---------- Построение интерфейса ----------
@@ -156,7 +169,17 @@ public partial class MainForm : Form
         btnSave.Width = 85;
         btnSave.Click += (_, _) => SaveSelected();
 
-        pnlTop.Controls.AddRange(new Control[] { btnRecord, btnStart, btnStop, btnNew, btnSave });
+        // Отдельная видимая кнопка свёртывания окна (не закрытия).
+        // FixedToolWindow не рисует системную кнопку «—», поэтому добавляем свою.
+        btnMinimize = CreateBtn("—", SystemColors.Control, SystemColors.ControlText);
+        btnMinimize.Width = 45;
+        btnMinimize.Click += (_, _) =>
+        {
+            WindowState = FormWindowState.Minimized;
+            DiagnosticLogger.Log("Window", "Окно свёрнуто пользователем через кнопку «—»");
+        };
+
+        pnlTop.Controls.AddRange(new Control[] { btnRecord, btnStart, btnStop, btnNew, btnSave, btnMinimize });
         Controls.Add(pnlTop);
         y += pnlTop.Height + gap;
 
@@ -295,14 +318,17 @@ public partial class MainForm : Form
         if (_player.IsPlaying) return; // не пишем во время воспроизведения
 
         _editing = new Scenario { Name = "(Новый сценарий)" };
+        DiagnosticLogger.Log("Record", $"Создан черновик _editing (Name={_editing.Name}, события={_editing.Events.Count})");
         _recorder.SetPlaying(false);
         try { _recorder.StartRecording(); }
         catch (Exception ex)
         {
+            DiagnosticLogger.Log("Record", $"Ошибка запуска записи: {ex.Message}");
             MessageBox.Show($"Не удалось начать запись: {ex.Message}", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Error);
             _editing = null;
             return;
         }
+        DiagnosticLogger.Log("Record", "Запись запущена (_recorder.StartRecording выполнен)");
 
         SetUiState(UiState.Recording);
         lblStatus.Text = "Запись…";
@@ -311,7 +337,9 @@ public partial class MainForm : Form
 
     private void StopRecording()
     {
+        var eventCount = _editing?.Events.Count ?? 0;
         _recorder.StopRecording();
+        DiagnosticLogger.Log("Record", $"Запись остановлена. _editing={(_editing != null ? "есть" : "нет")}, события в черновике={eventCount}");
         lblStatus.Text = "Готово";
 
         if (_editing != null && _editing.Events.Count > 0)
@@ -319,43 +347,124 @@ public partial class MainForm : Form
             var res = MessageBox.Show(
                 $"Записано событий: {_editing.Events.Count}. Сохранить сценарий?",
                 "ALClicker", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-            if (res == DialogResult.Yes) PromptSaveNewScenario();
+            DiagnosticLogger.Log("Record", $"Диалог сохранения после остановки: {res}");
+
+            if (res == DialogResult.Yes)
+            {
+                if (PromptSaveNewScenario())
+                {
+                    _editing = null; // черновик опубликован как полноценный сценарий
+                    DiagnosticLogger.Log("Record", "_editing очищен после успешного сохранения");
+                }
+                else
+                {
+                    // Имя не введено или ошибка сохранения — черновик остаётся в памяти
+                    DiagnosticLogger.Log("Record", "Сохранение не завершено, _editing оставлен в памяти");
+                }
+            }
+            else if (res == DialogResult.No)
+            {
+                _editing = null; // пользователь явно отказался от сохранения
+                DiagnosticLogger.Log("Record", "_editing отклонён пользователем (No) и очищен");
+            }
             else if (res == DialogResult.Cancel)
             {
-                // оставить в памяти как несохранённый
+                // оставить в памяти как несохранённый — можно сохранить позже через «Сохранить»
                 lblStatus.Text = "Запись остановлена (не сохранено)";
+                DiagnosticLogger.Log("Record", "_editing оставлен в памяти (Cancel), не сохранён");
             }
         }
 
-        _editing = null;
         SetUiState(UiState.Idle);
         RefreshScenarioList();
     }
 
-    private void PromptSaveNewScenario()
+    /// <summary>
+    /// Сохранить текущий черновик _editing под введённым пользователем названием.
+    /// Возвращает true, если сценарий успешно сохранён в JSON-файл.
+    /// </summary>
+    private bool PromptSaveNewScenario()
     {
-        var name = PromptInput("Название сценария", "Введите название:", _editing?.Name ?? "Новый сценарий");
-        if (string.IsNullOrWhiteSpace(name)) return;
+        if (_editing == null)
+        {
+            DiagnosticLogger.Log("Save", "PromptSaveNewScenario: _editing == null, нечего сохранять");
+            return false;
+        }
+
+        var name = PromptInput("Название сценария", "Введите название:", _editing.Name ?? "Новый сценарий");
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            DiagnosticLogger.Log("Save", "PromptSaveNewScenario: пользователь отменил ввод названия");
+            return false;
+        }
         name = name.Trim();
 
-        var scenario = _editing!;
-        scenario.Name = name;
-        scenario.Speed = ParseSpeed(cmbSpeed.Text);
-        scenario.RepeatMode = ParseRepeatMode(cmbRepeats.Text, out var cnt);
-        scenario.RepeatCount = cnt;
-        scenario.CustomRepeatCount = ParseCustom();
+        _editing.Name = name;
+        ApplyUiSettings(_editing);
 
-        var (ok, err) = _scenarios.Save(scenario);
+        DiagnosticLogger.Log("Save", $"PromptSaveNewScenario: имя=\"{name}\", события={_editing.Events.Count}, скорость={_editing.Speed}, повторы={_editing.RepeatMode}={_editing.RepeatCount}");
+        var (ok, err) = _scenarios.Save(_editing);
         if (!ok)
         {
+            DiagnosticLogger.Log("Save", $"PromptSaveNewScenario: ScenarioManager.Save вернул неудачу: {err}");
             MessageBox.Show($"Не удалось сохранить: {err}", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
+            return false;
         }
 
         RefreshScenarioList();
         SelectScenarioByName(name);
         lblStatus.Text = "Сохранено";
         MessageBox.Show($"Сценарий «{name}» сохранён.", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        DiagnosticLogger.Log("Save", $"PromptSaveNewScenario: сценарий \"{name}\" сохранён, список обновлён и сценарий выбран");
+        return true;
+    }
+
+    /// <summary>
+    /// Применить текущие настройки из UI к сценарию (скорость, режим и количество повторений).
+    /// </summary>
+    private void ApplyUiSettings(Scenario s)
+    {
+        s.Speed = ParseSpeed(cmbSpeed.Text);
+        s.RepeatMode = ParseRepeatMode(cmbRepeats.Text, out var cnt);
+        s.RepeatCount = cnt;
+        s.CustomRepeatCount = ParseCustom();
+    }
+
+    /// <summary>
+    /// Сохранить сценарий, обновить список сценариев и выделить его в списке.
+    /// Возвращает true при успешном сохранении.
+    /// </summary>
+    private bool SaveScenario(Scenario s)
+    {
+        if (s == null) return false;
+        ApplyUiSettings(s);
+        DiagnosticLogger.Log("Save", $"SaveScenario: имя=\"{s.Name}\", события={s.Events.Count}");
+        var (ok, err) = _scenarios.Save(s);
+        if (!ok)
+        {
+            DiagnosticLogger.Log("Save", $"SaveScenario: ScenarioManager.Save вернул неудачу: {err}");
+            MessageBox.Show($"Ошибка сохранения: {err}", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+        RefreshScenarioList();
+        SelectScenarioByName(s.Name);
+        lblStatus.Text = "Сохранено";
+        MessageBox.Show($"Сценарий «{s.Name}» сохранён.", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        DiagnosticLogger.Log("Save", $"SaveScenario: сценарий \"{s.Name}\" сохранён, список обновлён и сценарий выбран");
+        return true;
+    }
+
+    private void SaveSelected()
+    {
+        // Приоритет у неопубликованного черновика записи, если ничего не выбрано в списке
+        var target = _editing ?? _selected;
+        if (target == null) return;
+        var saved = SaveScenario(target);
+        if (saved && _editing != null)
+        {
+            _editing = null; // черновик опубликован как полноценный сценарий
+            DiagnosticLogger.Log("Save", "_editing очищён, так как черновик опубликован как сценарий");
+        }
     }
 
     // ---------- Воспроизведение ----------
@@ -385,7 +494,13 @@ public partial class MainForm : Form
 
     private void StopEverything()
     {
-        if (_recorder.IsRecording) _recorder.StopRecording();
+        if (_recorder.IsRecording)
+        {
+            // Идём через StopRecording, чтобы запись не выбрасывалась молча:
+            // пользователю будет предложено сохранить сценарий.
+            StopRecording();
+            return;
+        }
         _player.Stop();
         SetUiState(UiState.Idle);
         _recorder.SetPlaying(false);
@@ -426,6 +541,7 @@ public partial class MainForm : Form
     private void RefreshScenarioList()
     {
         var names = _scenarios.ListScenarioNames();
+        DiagnosticLogger.Log("Storage", $"RefreshScenarioList: найдено сценариев={names.Count}");
         _suppressSelection = true;
         lstScenarios.Items.Clear();
         lstScenarios.Items.AddRange(names.Cast<object>().ToArray());
@@ -442,6 +558,7 @@ public partial class MainForm : Form
         var (scenario, err) = _scenarios.Load(name);
         if (scenario == null)
         {
+            DiagnosticLogger.Log("Storage", $"OnScenarioSelected: загрузка \"{name}\" не удалась: {err}");
             MessageBox.Show($"Не удалось загрузить scénario: {err}", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             _selected = null;
             return;
@@ -451,6 +568,7 @@ public partial class MainForm : Form
         FillSettingsFrom(scenario);
         lblEvents.Text = $"Событий: {scenario.Events.Count}";
         lblStatus.Text = $"Выбран: {scenario.Name}";
+        DiagnosticLogger.Log("Storage", $"OnScenarioSelected: сценарий \"{scenario.Name}\" загружен, события={scenario.Events.Count}");
     }
 
     private void SelectScenarioByName(string name)
@@ -516,29 +634,13 @@ public partial class MainForm : Form
         _selected.RepeatCount = n;
     }
 
-    private void SaveSelected()
-    {
-        if (_selected == null) return;
-        _selected.Speed = ParseSpeed(cmbSpeed.Text);
-        _selected.RepeatMode = ParseRepeatMode(cmbRepeats.Text, out var cnt);
-        _selected.RepeatCount = cnt;
-        _selected.CustomRepeatCount = ParseCustom();
-
-        var (ok, err) = _scenarios.Save(_selected);
-        if (!ok) MessageBox.Show($"Ошибка сохранения: {err}", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        else
-        {
-            RefreshScenarioList();
-            SelectScenarioByName(_selected.Name);
-            lblStatus.Text = "Сохранено";
-            MessageBox.Show($"Сценарий «{_selected.Name}» сохранён.", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-    }
-
     private void NewScenario()
     {
         if (_player.IsPlaying) return;
+        if (_editing != null && _editing.Events.Count > 0)
+            DiagnosticLogger.Log("Record", "NewScenario: создан новый черновик, предыдущий несохранённый _editing заменяется");
         _editing = new Scenario { Name = "(Новый сценарий)" };
+        DiagnosticLogger.Log("Record", "NewScenario: создан пустой черновик сценария");
         lstScenarios.ClearSelected();
         _selected = null;
         lblEvents.Text = "Событий: 0";
@@ -647,6 +749,7 @@ public partial class MainForm : Form
         {
             lblEvents.Text = $"Событий: {_recorder.EventCount}";
             _editing?.Events.Add(evt);
+            DiagnosticLogger.Log("Record", $"Событие #{_recorder.EventCount} type={evt.Type} X={evt.X} Y={evt.Y}, в _editing.Events теперь={_editing?.Events.Count ?? 0}");
         }));
     }
 
@@ -664,6 +767,7 @@ public partial class MainForm : Form
     {
         btnRecord.Text = isRecording ? "● Запись… (стоп)" : "● Записать новый";
         btnRecord.BackColor = isRecording ? Color.FromArgb(120, 0, 0) : Color.FromArgb(192, 0, 0);
+        DiagnosticLogger.Log("Record", $"Состояние записи изменилось: isRecording={isRecording}");
     }
 
     // ---------- Состояние UI ----------
@@ -682,7 +786,7 @@ public partial class MainForm : Form
         cmbRepeats.Enabled = !playing;
         txtCustom.Enabled = !playing && cmbRepeats.Text == "Произвольное…";
         btnNew.Enabled = !playing && !recording;
-        btnSave.Enabled = !playing && !recording && _selected != null;
+        btnSave.Enabled = !playing && !recording && (_selected != null || (_editing != null && _editing.Events.Count > 0));
         btnRename.Enabled = !playing && !recording && _selected != null;
         btnDelete.Enabled = !playing && !recording && _selected != null;
     }
