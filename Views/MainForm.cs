@@ -9,6 +9,7 @@ namespace ALClicker.Views;
 
 /// <summary>
 /// Компактное плавающее окно управления ALClicker.
+/// Изменяемое sized окно со стандартными системными кнопками (свернуть / закрыть).
 /// Всегда поверх остальных окон по умолчанию.
 /// </summary>
 public partial class MainForm : Form
@@ -26,7 +27,7 @@ public partial class MainForm : Form
     private Button btnSave;
     private Button btnRename;
     private Button btnDelete;
-    private Button btnMinimize;
+
     private CheckBox chkTopMost;
     private ListBox lstScenarios;
     private ComboBox cmbSpeed;
@@ -38,24 +39,29 @@ public partial class MainForm : Form
     private Label lblHotkeys;
 
     // Состояние
-    private Scenario? _editing;      // сценарий, который сейчас записывается
+    private Scenario? _editing;      // сценарий, который сейчас записывается (ещё не опубликован)
     private Scenario? _selected;     // выбранный в списке scenario
     private bool _suppressSelection;
-    private FormWindowState _lastWindowState = FormWindowState.Normal;
 
     public MainForm()
     {
         _hotkeys = new HotkeyManager(this.Handle);
 
         Text = "ALClicker";
-        FormBorderStyle = FormBorderStyle.FixedToolWindow;
+        // SizableToolWindow: стандартная заголовковая панель со системными кнопками
+        // «—» (минимизация на панель задач) и «X» (закрытие). Окно изменяемого
+        // размера из любого края и угла. Сворачивание не останавливает запись
+        // и воспроизведение; клик по значку на панели задач восстанавливает окно.
+        FormBorderStyle = FormBorderStyle.SizableToolWindow;
         MaximizeBox = false;
         MinimizeBox = true;
+        ControlBox = true;
+        ShowInTaskbar = true;
         StartPosition = FormStartPosition.Manual;
         Location = new Point(50, 50);
-        Size = new Size(480, 520);
+        Size = new Size(520, 500);
+        MinimumSize = new Size(400, 360);
         TopMost = true;
-        ShowInTaskbar = true;
 
         BuildUi();
 
@@ -80,7 +86,7 @@ public partial class MainForm : Form
         _player.Stopped += () => Invoke(new Action(OnPlaybackStopped));
 
         RefreshScenarioList();
-        DiagnosticLogger.Log("App", $"MainForm инициализирован. ScenariosDir={_scenarios.ScenariosDir}, загружено сценариев={lstScenarios.Items.Count}");
+        DiagnosticLogger.Log("App", $"MainForm инициализирован. ScenariosDir={_scenarios.ScenariosDir}, сохранено={_scenarios.SavedCount}, лимит={ScenarioManager.MaxScenarios}");
 
         lblStatus.Text = hotkeysOk ? "Готово. Горячие клавиши активны." : "Готово. Горячие клавиши не зарегистрированы (конфликт).";
         lblEvents.Text = "Событий: 0";
@@ -101,7 +107,15 @@ public partial class MainForm : Form
                 "Есть несохранённые записанные события. Сохранить сценарий перед выходом?",
                 "ALClicker", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             if (res == DialogResult.Cancel) { e.Cancel = true; return; }
-            if (res == DialogResult.Yes) { PromptSaveNewScenario(); }
+            if (res == DialogResult.Yes)
+            {
+                if (!PromptSaveNewScenario())
+                {
+                    // Пользователь отменил ввод названия или сохранение не удалось — не закрываем.
+                    e.Cancel = true;
+                    return;
+                }
+            }
         }
 
         StopEverything();
@@ -123,29 +137,37 @@ public partial class MainForm : Form
     protected override void OnSizeChanged(EventArgs e)
     {
         base.OnSizeChanged(e);
-        if (WindowState != _lastWindowState)
-        {
-            DiagnosticLogger.Log("Window", $"Состояние окна изменилось: {_lastWindowState} → {WindowState}");
-            _lastWindowState = WindowState;
-        }
+        DiagnosticLogger.Log("Window", $"Размер окна изменён: {Size}");
     }
 
     // ---------- Построение интерфейса ----------
     private void BuildUi()
     {
-        int y = 10;
-        int x = 10;
-        int w = ClientSize.Width - 20;
-        int gap = 8;
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(5) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        Controls.Add(layout);
+
+        int r = 0;
+        void AddRow(Control c, bool grow = false)
+        {
+            layout.RowStyles.Add(grow
+                ? new RowStyle(SizeType.Percent, 30F)
+                : new RowStyle(SizeType.AutoSize));
+            c.Anchor = grow
+                ? AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom
+                : AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            layout.Controls.Add(c, 0, r);
+            r++;
+        }
 
         // --- Верхняя панель: основные кнопки ---
         var pnlTop = new FlowLayoutPanel
         {
-            Location = new Point(x, y),
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = true,
             AutoSize = true,
-            AutoScroll = false
+            AutoScroll = false,
+            Margin = new Padding(0)
         };
 
         btnRecord = CreateBtn("● Записать новый", Color.FromArgb(192, 0, 0), Color.White);
@@ -169,71 +191,73 @@ public partial class MainForm : Form
         btnSave.Width = 85;
         btnSave.Click += (_, _) => SaveSelected();
 
-        // Отдельная видимая кнопка свёртывания окна (не закрытия).
-        // FixedToolWindow не рисует системную кнопку «—», поэтому добавляем свою.
-        btnMinimize = CreateBtn("—", SystemColors.Control, SystemColors.ControlText);
-        btnMinimize.Width = 45;
-        btnMinimize.Click += (_, _) =>
-        {
-            WindowState = FormWindowState.Minimized;
-            DiagnosticLogger.Log("Window", "Окно свёрнуто пользователем через кнопку «—»");
-        };
-
-        pnlTop.Controls.AddRange(new Control[] { btnRecord, btnStart, btnStop, btnNew, btnSave, btnMinimize });
-        Controls.Add(pnlTop);
-        y += pnlTop.Height + gap;
+        pnlTop.Controls.AddRange(new Control[] { btnRecord, btnStart, btnStop, btnNew, btnSave });
+        AddRow(pnlTop);
 
         // --- Always on Top ---
         chkTopMost = new CheckBox
         {
-            Location = new Point(x, y),
-            Size = new Size(w, 22),
             Text = "Поверх всех окон",
             Checked = true,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
         };
         chkTopMost.CheckedChanged += (_, _) => TopMost = chkTopMost.Checked;
-        Controls.Add(chkTopMost);
-        y += 26 + gap;
+        AddRow(chkTopMost);
 
-        // --- Список сценариев ---
-        var lblList = new Label { Location = new Point(x, y), Size = new Size(w, 18), Text = "Сохранённые сценарии:" };
-        Controls.Add(lblList);
-        y += 20;
+        // --- Список сценариев (счётчик событий ближе к списку) ---
+        var pnlListHeader = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
+        };
+        pnlListHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        pnlListHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var lblList = new Label { Text = "Сохранённые сценарии:", Anchor = AnchorStyles.Left | AnchorStyles.Top };
+        lblEvents = new Label { Text = "Событий: 0", Anchor = AnchorStyles.Right | AnchorStyles.Top, AutoEllipsis = true };
+        pnlListHeader.Controls.Add(lblList, 0, 0);
+        pnlListHeader.Controls.Add(lblEvents, 1, 0);
+        AddRow(pnlListHeader);
 
         lstScenarios = new ListBox
         {
-            Location = new Point(x, y),
-            Size = new Size(w, 120),
             Sorted = false,
-            IntegralHeight = false
+            IntegralHeight = false,
         };
         lstScenarios.SelectedIndexChanged += (_, _) => OnScenarioSelected();
-        Controls.Add(lstScenarios);
-        y += lstScenarios.Height + gap;
+        AddRow(lstScenarios, grow: true);
 
         // --- Настройки выбранного сценария ---
-        var pnlSet = new Panel
+        var pnlSet = new TableLayoutPanel
         {
-            Location = new Point(x, y),
-            Size = new Size(w, 92),
-            BorderStyle = BorderStyle.FixedSingle
+            ColumnCount = 4,
+            RowCount = 3,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
+            Padding = new Padding(7),
         };
+        pnlSet.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));   // метка
+        pnlSet.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55F)); // комбобокс скорости
+        pnlSet.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));   // метка / текстбокс повтора
+        pnlSet.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45F)); // комбобокс повторов
 
-        var lblSpeed = new Label { Location = new Point(8, 8), Size = new Size(50, 18), Text = "Скорость:" };
+        var lblSpeed = new Label { Text = "Скорость:", Anchor = AnchorStyles.Left | AnchorStyles.Top };
         cmbSpeed = new ComboBox
         {
-            Location = new Point(62, 6), Size = new Size(80, 22),
-            DropDownStyle = ComboBoxStyle.DropDownList
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
         };
-        cmbSpeed.Items.AddRange(new object[] { "1.0x", "1.2x", "1.5x", "1.8x", "2.0x" });
+        cmbSpeed.Items.AddRange(new object[] { "1.0x", "1.2x", "1.5x", "1.8x", "2.0x", "3.0x" });
         cmbSpeed.SelectedIndex = 0;
         cmbSpeed.SelectedIndexChanged += (_, _) => OnSettingsChanged();
 
-        var lblRepeats = new Label { Location = new Point(150, 8), Size = new Size(60, 18), Text = "Повторы:" };
+        var lblRepeats = new Label { Text = "Повторы:", Anchor = AnchorStyles.Left | AnchorStyles.Top };
         cmbRepeats = new ComboBox
         {
-            Location = new Point(212, 6), Size = new Size(95, 22),
-            DropDownStyle = ComboBoxStyle.DropDownList
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
         };
         cmbRepeats.Items.AddRange(RepeatOptions.Presets.Select(p => (object)p.ToString()).Concat(new object[] { "Произвольное…", "Бесконечно" }).ToArray());
         cmbRepeats.SelectedIndex = 0;
@@ -241,53 +265,67 @@ public partial class MainForm : Form
 
         txtCustom = new TextBox
         {
-            Location = new Point(312, 6), Size = new Size(46, 22),
+            Text = "1",
             Enabled = false,
-            Text = "1"
+            Width = 55,
+            Anchor = AnchorStyles.Left | AnchorStyles.Top,
         };
         txtCustom.TextChanged += (_, _) => OnCustomChanged();
 
         var btnRun = CreateBtn("Запустить выбранный", SystemColors.Control, SystemColors.ControlText);
-        btnRun.Location = new Point(8, 38);
-        btnRun.Size = new Size(130, 26);
         btnRun.Click += (_, _) => StartSelected();
 
         btnRename = CreateBtn("Переименовать", SystemColors.Control, SystemColors.ControlText);
-        btnRename.Location = new Point(144, 38);
-        btnRename.Size = new Size(95, 26);
         btnRename.Click += (_, _) => RenameSelected();
 
         btnDelete = CreateBtn("Удалить", SystemColors.Control, SystemColors.ControlText);
-        btnDelete.Location = new Point(246, 38);
-        btnDelete.Size = new Size(70, 26);
         btnDelete.Click += (_, _) => DeleteSelected();
 
-        pnlSet.Controls.AddRange(new Control[] { lblSpeed, cmbSpeed, lblRepeats, cmbRepeats, txtCustom, btnRun, btnRename, btnDelete });
-        Controls.Add(pnlSet);
-        y += pnlSet.Height + gap;
+        var pnlButtons = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.LeftToRight,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
+            Margin = new Padding(0)
+        };
+        pnlButtons.Controls.AddRange(new Control[] { btnRun, btnRename, btnDelete });
+
+        pnlSet.Controls.Add(lblSpeed, 0, 0);
+        pnlSet.SetColumnSpan(cmbSpeed, 3);
+        pnlSet.Controls.Add(cmbSpeed, 1, 0);
+        pnlSet.Controls.Add(lblRepeats, 0, 1);
+        pnlSet.Controls.Add(cmbRepeats, 1, 1);
+        pnlSet.Controls.Add(txtCustom, 2, 1);
+        pnlSet.SetColumnSpan(pnlButtons, 4);
+        pnlSet.Controls.Add(pnlButtons, 0, 2);
+        AddRow(pnlSet);
 
         // --- Статус и прогресс ---
-        lblStatus = new Label { Location = new Point(x, y), Size = new Size(w, 18), Text = "Готово" };
-        Controls.Add(lblStatus);
-        y += 20;
+        var pnlStatus = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
+        };
+        pnlStatus.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        pnlStatus.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
 
-        lblEvents = new Label { Location = new Point(x, y), Size = new Size(w, 18), Text = "Событий: 0" };
-        Controls.Add(lblEvents);
-        y += 20;
-
-        lblProgress = new Label { Location = new Point(x, y), Size = new Size(w, 18), Text = "Повторение: —" };
-        Controls.Add(lblProgress);
-        y += 22;
+        lblStatus = new Label { Text = "Готово", Anchor = AnchorStyles.Left | AnchorStyles.Top, AutoEllipsis = true };
+        lblProgress = new Label { Text = "Повторение: —", Anchor = AnchorStyles.Left | AnchorStyles.Top, AutoEllipsis = true };
+        pnlStatus.Controls.Add(lblStatus, 0, 0);
+        pnlStatus.Controls.Add(lblProgress, 1, 0);
+        AddRow(pnlStatus);
 
         lblHotkeys = new Label
         {
-            Location = new Point(x, y),
-            Size = new Size(w, 34),
             Text = "Горячие клавиши: Ctrl+Q — старт   Ctrl+Z — стоп",
             Font = new Font(Font.FontFamily, 8.5f, FontStyle.Italic),
-            ForeColor = Color.Gray
+            ForeColor = Color.Gray,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
+            AutoEllipsis = true,
         };
-        Controls.Add(lblHotkeys);
+        AddRow(lblHotkeys);
 
         // Начальное состояние кнопок
         SetUiState(UiState.Idle);
@@ -317,8 +355,22 @@ public partial class MainForm : Form
     {
         if (_player.IsPlaying) return; // не пишем во время воспроизведения
 
+        // Ограничение количества сохранённых сценариев: не начинать новую запись,
+        // если scenarios уже на лимите и нет активного несохранённого черновика.
+        if (!_recorder.IsRecording)
+        {
+            var savedCount = _scenarios.ListScenarioNames().Count;
+            if (savedCount >= ScenarioManager.MaxScenarios && (_editing == null || _editing.Events.Count == 0))
+            {
+                MessageBox.Show(
+                    $"Достигнут лимит: {ScenarioManager.MaxScenarios} сценариев. Удалите один из существующих перед созданием нового.",
+                    "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+        }
+
         _editing = new Scenario { Name = "(Новый сценарий)" };
-        DiagnosticLogger.Log("Record", $"Создан черновик _editing (Name={_editing.Name}, события={_editing.Events.Count})");
+        DiagnosticLogger.Log("Record", $"Создан черновик _editing (Id={_editing.Id}, Name={_editing.Name}, события={_editing.Events.Count})");
         _recorder.SetPlaying(false);
         try { _recorder.StartRecording(); }
         catch (Exception ex)
@@ -381,7 +433,8 @@ public partial class MainForm : Form
 
     /// <summary>
     /// Сохранить текущий черновик _editing под введённым пользователем названием.
-    /// Возвращает true, если сценарий успешно сохранён в JSON-файл.
+    /// Название делается уникальным (при совпадении добавляется номер), старый файл
+    /// никогда не перезаписывается автоматически. Возвращает true при успехе.
     /// </summary>
     private bool PromptSaveNewScenario()
     {
@@ -399,10 +452,35 @@ public partial class MainForm : Form
         }
         name = name.Trim();
 
+        // Делаем название уникальным, чтобы не перезаписать существующий сценарий.
+        var baseName = name;
+        int suffix = 1;
+        while (_scenarios.Exists(name))
+        {
+            name = $"{baseName} ({suffix})";
+            suffix++;
+        }
+        if (name != baseName)
+        {
+            DiagnosticLogger.Log("Save", $"PromptSaveNewScenario: название скорректировано для уникальности: \"{baseName}\" → \"{name}\"");
+            MessageBox.Show($"Сценарий с названием «{baseName}» уже существует. Сохранено как «{name}».",
+                "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // Лимит на новое scenario: нельзя создать (21-е), если scenarios на лимите.
+        var isNew = !_scenarios.Exists(name);
+        if (isNew && _scenarios.SavedCount >= ScenarioManager.MaxScenarios)
+        {
+            MessageBox.Show(
+                $"Достигнут лимит: {ScenarioManager.MaxScenarios} сценариев. Удалите один из существующих.",
+                "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
+
         _editing.Name = name;
         ApplyUiSettings(_editing);
 
-        DiagnosticLogger.Log("Save", $"PromptSaveNewScenario: имя=\"{name}\", события={_editing.Events.Count}, скорость={_editing.Speed}, повторы={_editing.RepeatMode}={_editing.RepeatCount}");
+        DiagnosticLogger.Log("Save", $"PromptSaveNewScenario: имя=\"{name}\", Id={_editing.Id}, события={_editing.Events.Count}, скорость={_editing.Speed}, повторы={_editing.RepeatMode}={_editing.RepeatCount}");
         var (ok, err) = _scenarios.Save(_editing);
         if (!ok)
         {
@@ -431,14 +509,31 @@ public partial class MainForm : Form
     }
 
     /// <summary>
-    /// Сохранить сценарий, обновить список сценариев и выделить его в списке.
-    /// Возвращает true при успешном сохранении.
+    /// Сохранить scénario, обновить список сценариев и выделить его в списке.
+    /// Возвращает true при успешном сохранении. Используется для редактирования
+    /// уже существующего (выбранного) сценария — явное действие пользователя.
     /// </summary>
     private bool SaveScenario(Scenario s)
     {
         if (s == null) return false;
         ApplyUiSettings(s);
-        DiagnosticLogger.Log("Save", $"SaveScenario: имя=\"{s.Name}\", события={s.Events.Count}");
+
+        // Редактирование существующего сценария: перезапись файла только
+        // с явного подтверждения пользователя (явная операция сохранения).
+        if (_scenarios.Exists(s.Name))
+        {
+            var confirm = MessageBox.Show(
+                $"Сценарий «{s.Name}» уже существует. Перезаписать его?",
+                "ALClicker", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2);
+            if (confirm != DialogResult.Yes)
+            {
+                DiagnosticLogger.Log("Save", $"SaveScenario: пользователь отменил перезапись «{s.Name}»");
+                return false;
+            }
+        }
+
+        DiagnosticLogger.Log("Save", $"SaveScenario: имя=\"{s.Name}\", Id={s.Id}, события={s.Events.Count}");
         var (ok, err) = _scenarios.Save(s);
         if (!ok)
         {
@@ -456,15 +551,15 @@ public partial class MainForm : Form
 
     private void SaveSelected()
     {
-        // Приоритет у неопубликованного черновика записи, если ничего не выбрано в списке
-        var target = _editing ?? _selected;
-        if (target == null) return;
-        var saved = SaveScenario(target);
-        if (saved && _editing != null)
+        // Неопубликованный черновик записи сохраняется только через ввод названия
+        // (PromptSaveNewScenario), чтобы никогда не перезаписать старый файл.
+        if (_editing != null && _editing.Events.Count > 0)
         {
-            _editing = null; // черновик опубликован как полноценный сценарий
-            DiagnosticLogger.Log("Save", "_editing очищён, так как черновик опубликован как сценарий");
+            PromptSaveNewScenario();
+            return;
         }
+        if (_selected == null) return;
+        SaveScenario(_selected);
     }
 
     // ---------- Воспроизведение ----------
@@ -474,11 +569,11 @@ public partial class MainForm : Form
         if (_recorder.IsRecording) return;
         if (_selected == null || _selected.Events.Count == 0)
         {
-            MessageBox.Show("Выберите сценарий для воспроизведения.", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Выберите scénario для воспроизведения.", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
-        // Применяем текущие настройки из UI к выбранному сценарию
+        // Применяем текущие настройки из UI к выбранному scénario
         _selected.Speed = ParseSpeed(cmbSpeed.Text);
         _selected.RepeatMode = ParseRepeatMode(cmbRepeats.Text, out var cnt);
         _selected.RepeatCount = cnt;
@@ -497,7 +592,7 @@ public partial class MainForm : Form
         if (_recorder.IsRecording)
         {
             // Идём через StopRecording, чтобы запись не выбрасывалась молча:
-            // пользователю будет предложено сохранить сценарий.
+            // пользователю будет предложено сохранить scénario.
             StopRecording();
             return;
         }
@@ -541,7 +636,7 @@ public partial class MainForm : Form
     private void RefreshScenarioList()
     {
         var names = _scenarios.ListScenarioNames();
-        DiagnosticLogger.Log("Storage", $"RefreshScenarioList: найдено сценариев={names.Count}");
+        DiagnosticLogger.Log("Storage", $"RefreshScenarioList: найдено scénario={names.Count}");
         _suppressSelection = true;
         lstScenarios.Items.Clear();
         lstScenarios.Items.AddRange(names.Cast<object>().ToArray());
@@ -558,7 +653,7 @@ public partial class MainForm : Form
         var (scenario, err) = _scenarios.Load(name);
         if (scenario == null)
         {
-            DiagnosticLogger.Log("Storage", $"OnScenarioSelected: загрузка \"{name}\" не удалась: {err}");
+            DiagnosticLogger.Log("Storage", $"OnScenarioSelected: загрузку \"{name}\" не удалось: {err}");
             MessageBox.Show($"Не удалось загрузить scénario: {err}", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             _selected = null;
             return;
@@ -568,7 +663,7 @@ public partial class MainForm : Form
         FillSettingsFrom(scenario);
         lblEvents.Text = $"Событий: {scenario.Events.Count}";
         lblStatus.Text = $"Выбран: {scenario.Name}";
-        DiagnosticLogger.Log("Storage", $"OnScenarioSelected: сценарий \"{scenario.Name}\" загружен, события={scenario.Events.Count}");
+        DiagnosticLogger.Log("Storage", $"OnScenarioSelected: scénario \"{scenario.Name}\" загружен, события={scenario.Events.Count}");
     }
 
     private void SelectScenarioByName(string name)
@@ -644,7 +739,7 @@ public partial class MainForm : Form
         lstScenarios.ClearSelected();
         _selected = null;
         lblEvents.Text = "Событий: 0";
-        lblStatus.Text = "Новый сценарий готов к записи";
+        lblStatus.Text = "Новый scénario готов к записи";
         SetUiState(UiState.Idle);
     }
 
@@ -655,6 +750,8 @@ public partial class MainForm : Form
         if (string.IsNullOrWhiteSpace(newName)) return;
         newName = newName.Trim();
 
+        // Переименование существующего scénario — требует подтверждения на перезапись,
+        // если файл с таким названием уже существует (обрабатывается в ScenarioManager.Rename).
         var (ok, err) = _scenarios.Rename(_selected.Name, newName);
         if (!ok) { MessageBox.Show($"Ошибка: {err}", "ALClicker", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
         _selected.Name = newName;
@@ -666,7 +763,7 @@ public partial class MainForm : Form
     private void DeleteSelected()
     {
         if (_selected == null) return;
-        if (MessageBox.Show($"Удалить сценарий «{_selected.Name}»?", "ALClicker",
+        if (MessageBox.Show($"Удалить scénario «{_selected.Name}»?", "ALClicker",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
         var (ok, err) = _scenarios.Delete(_selected.Name);
@@ -686,6 +783,7 @@ public partial class MainForm : Form
             "1.5x" => 1.5,
             "1.8x" => 1.8,
             "2.0x" => 2.0,
+            "3.0x" => 3.0,
             _ => 1.0
         };
 
@@ -697,6 +795,7 @@ public partial class MainForm : Form
             1.5 => "1.5x",
             1.8 => "1.8x",
             2.0 => "2.0x",
+            3.0 => "3.0x",
             _ => "1.0x"
         };
 

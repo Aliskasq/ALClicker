@@ -10,9 +10,10 @@ namespace ALClicker.Models;
 /// </summary>
 public class Scenario
 {
+    public Guid Id { get; set; } = Guid.NewGuid();    // уникальный идентификатор сценария
     public string Name { get; set; } = string.Empty;
     public List<ClickEvent> Events { get; set; } = new();
-    public double Speed { get; set; } = 1.0;          // 1.0x .. 2.0x
+    public double Speed { get; set; } = 1.0;          // 1.0x .. 3.0x
     public RepeatMode RepeatMode { get; set; } = RepeatMode.Finite;
     public int RepeatCount { get; set; } = 1;         // используется при Finite
     public int CustomRepeatCount { get; set; } = 1;   // произвольное число

@@ -23,6 +23,12 @@ public class ScenarioManager : IDisposable
     private readonly string _scenariosDir;
     private readonly object _lock = new();
 
+    /// <summary>
+    /// Максимальное количество одновременно хранящихся сценариев.
+    /// Старые сценарии не удаляются и не перезаписываются автоматически.
+    /// </summary>
+    public const int MaxScenarios = 20;
+
     public ScenarioManager()
     {
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -34,19 +40,40 @@ public class ScenarioManager : IDisposable
 
     public string ScenariosDir => _scenariosDir;
 
+    /// <summary>
+    /// Количество сохранённых сценариев.
+    /// </summary>
+    public int SavedCount
+    {
+        get
+        {
+            lock (_lock)
+            {
+                try { return ListScenarioNamesUnlocked().Count; }
+                catch { return 0; }
+            }
+        }
+    }
+
+    private List<string> ListScenarioNamesUnlocked()
+    {
+        if (!Directory.Exists(_scenariosDir)) return new List<string>();
+        var result = new List<string>();
+        foreach (var file in Directory.GetFiles(_scenariosDir, "*.json"))
+        {
+            result.Add(Path.GetFileNameWithoutExtension(file));
+        }
+        result.Sort();
+        return result;
+    }
+
     public List<string> ListScenarioNames()
     {
         lock (_lock)
         {
             try
             {
-                if (!Directory.Exists(_scenariosDir)) return new List<string>();
-                var result = new List<string>();
-                foreach (var file in Directory.GetFiles(_scenariosDir, "*.json"))
-                {
-                    result.Add(Path.GetFileNameWithoutExtension(file));
-                }
-                result.Sort();
+                var result = ListScenarioNamesUnlocked();
                 DiagnosticLogger.Log("Storage", $"ListScenarioNames: возвращено {result.Count} имён сценариев");
                 return result;
             }

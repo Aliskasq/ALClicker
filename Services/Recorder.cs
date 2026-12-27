@@ -11,7 +11,7 @@ namespace ALClicker.Services;
 /// </summary>
 public class Recorder : IDisposable
 {
-    public const int MaxEvents = 5000;
+    public const int MaxEvents = 100_000;
 
     private NativeMethods.HookProc? _hookProc;
     private IntPtr _hHook = IntPtr.Zero;

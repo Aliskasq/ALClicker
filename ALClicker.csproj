@@ -7,7 +7,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>ALClicker</AssemblyName>
     <RootNamespace>ALClicker</RootNamespace>
-    <Version>0.1.2</Version>
+    <Version>0.1.3</Version>
     <Company>ALClicker</Company>
     <Product>ALClicker</Product>
     <Description>Компактный кликер для записи и воспроизведения действий мыши (Windows 10/11).</Description>
