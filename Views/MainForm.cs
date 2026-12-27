@@ -27,6 +27,7 @@ public partial class MainForm : Form
     private Button btnSave;
     private Button btnRename;
     private Button btnDelete;
+    private Button btnMinimize;
 
     private CheckBox chkTopMost;
     private ListBox lstScenarios;
@@ -48,11 +49,11 @@ public partial class MainForm : Form
         _hotkeys = new HotkeyManager(this.Handle);
 
         Text = "ALClicker";
-        // SizableToolWindow: стандартная заголовковая панель со системными кнопками
+        // Sizable: стандартная заголовковая панель Windows со системными кнопками
         // «—» (минимизация на панель задач) и «X» (закрытие). Окно изменяемого
         // размера из любого края и угла. Сворачивание не останавливает запись
         // и воспроизведение; клик по значку на панели задач восстанавливает окно.
-        FormBorderStyle = FormBorderStyle.SizableToolWindow;
+        FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = false;
         MinimizeBox = true;
         ControlBox = true;
@@ -75,7 +76,6 @@ public partial class MainForm : Form
         _recorder.SetOwnerWindow(this.Handle);
 
         _recorder.EventRecorded += OnRecorderEventRecorded;
-        _recorder.LimitReached += OnRecorderLimitReached;
         _recorder.StateChanged += OnRecorderStateChanged;
 
         // player events (marshal to UI thread)
@@ -191,7 +191,14 @@ public partial class MainForm : Form
         btnSave.Width = 85;
         btnSave.Click += (_, _) => SaveSelected();
 
-        pnlTop.Controls.AddRange(new Control[] { btnRecord, btnStart, btnStop, btnNew, btnSave });
+        // Заметная кнопка минимизации внутри панели приложения.
+        // Выполняет реальное свёртывание окна (WindowState = Minimized),
+        // запись и воспроизведение при этом продолжаются.
+        btnMinimize = CreateBtn("—", SystemColors.Control, SystemColors.ControlText);
+        btnMinimize.Width = 45;
+        btnMinimize.Click += (_, _) => WindowState = FormWindowState.Minimized;
+
+        pnlTop.Controls.AddRange(new Control[] { btnRecord, btnStart, btnStop, btnNew, btnSave, btnMinimize });
         AddRow(pnlTop);
 
         // --- Always on Top ---
@@ -249,7 +256,7 @@ public partial class MainForm : Form
             DropDownStyle = ComboBoxStyle.DropDownList,
             Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
         };
-        cmbSpeed.Items.AddRange(new object[] { "1.0x", "1.2x", "1.5x", "1.8x", "2.0x", "3.0x" });
+        cmbSpeed.Items.AddRange(new object[] { "1.0x", "1.2x", "1.5x", "1.8x", "2.0x", "3.0x", "4.0x", "5.0x" });
         cmbSpeed.SelectedIndex = 0;
         cmbSpeed.SelectedIndexChanged += (_, _) => OnSettingsChanged();
 
@@ -784,6 +791,8 @@ public partial class MainForm : Form
             "1.8x" => 1.8,
             "2.0x" => 2.0,
             "3.0x" => 3.0,
+            "4.0x" => 4.0,
+            "5.0x" => 5.0,
             _ => 1.0
         };
 
@@ -796,6 +805,8 @@ public partial class MainForm : Form
             1.8 => "1.8x",
             2.0 => "2.0x",
             3.0 => "3.0x",
+            4.0 => "4.0x",
+            5.0 => "5.0x",
             _ => "1.0x"
         };
 
@@ -849,16 +860,6 @@ public partial class MainForm : Form
             lblEvents.Text = $"Событий: {_recorder.EventCount}";
             _editing?.Events.Add(evt);
             DiagnosticLogger.Log("Record", $"Событие #{_recorder.EventCount} type={evt.Type} X={evt.X} Y={evt.Y}, в _editing.Events теперь={_editing?.Events.Count ?? 0}");
-        }));
-    }
-
-    private void OnRecorderLimitReached(int count)
-    {
-        Invoke(new Action(() =>
-        {
-            MessageBox.Show($"Достигнут лимит {count} событий. Запись остановлена. Сохраните сценарий.", "ALClicker",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            StopRecording();
         }));
     }
 

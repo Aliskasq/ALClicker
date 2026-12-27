@@ -142,10 +142,24 @@ public class ScenarioManager : IDisposable
                 scenario.Name = scenario.Name.Trim();
                 var path = PathFor(scenario.Name);
                 DiagnosticLogger.Log("Storage", $"Save: начало записи \"{scenario.Name}\" (события={scenario.Events.Count}) в {path}");
-                var json = JsonSerializer.Serialize(scenario, JsonOptions);
-                File.WriteAllText(path, json);
-                DiagnosticLogger.Log("Storage", $"Save: сценарий \"{scenario.Name}\" успешно сохранён в {path}");
-                return (true, null);
+                try
+                {
+                    var json = JsonSerializer.Serialize(scenario, JsonOptions);
+                    // Пишем во временный файл в той же папке, а затем атомарно замещаем цель.
+                    // Так существующий сценарий не пострадает, если место на диске закончится
+                    // в процессе записи нового файла.
+                    var tempPath = path + ".tmp";
+                    File.WriteAllText(tempPath, json);
+                    File.Move(tempPath, path, overwrite: true);
+                    DiagnosticLogger.Log("Storage", $"Save: сценарий \"{scenario.Name}\" успешно сохранён в {path}");
+                    return (true, null);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.IO.DriveNotFoundException)
+                {
+                    try { File.Delete(path + ".tmp"); } catch { }
+                    DiagnosticLogger.Log("Storage", $"Save: ошибка записи сценария: {ex.Message}");
+                    return (false, "Не удалось сохранить сценарий: не хватает памяти или места на диске. Старые сценарии не повреждены.");
+                }
             }
             catch (Exception ex)
             {

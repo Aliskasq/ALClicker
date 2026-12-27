@@ -11,8 +11,8 @@ namespace ALClicker.Services;
 /// </summary>
 public class Recorder : IDisposable
 {
-    public const int MaxEvents = 100_000;
-
+    // Лимита количества событий больше нет — запись ограничена только
+    // объёмом оперативной памяти и свободным местом на диске.
     private NativeMethods.HookProc? _hookProc;
     private IntPtr _hHook = IntPtr.Zero;
     private readonly object _lock = new();
@@ -24,7 +24,6 @@ public class Recorder : IDisposable
     private IntPtr _ownerWnd = IntPtr.Zero;   // окно ALClicker, чтобы не записывать свои клики
 
     public event Action<ClickEvent>? EventRecorded;
-    public event Action<int>? LimitReached;      // количество событий
     public event Action<bool>? StateChanged;     // isRecording
 
     public bool IsRecording
@@ -115,15 +114,6 @@ public class Recorder : IDisposable
 
                     _events.Add(evt);
                     EventRecorded?.Invoke(evt);
-
-                    if (_events.Count >= MaxEvents)
-                    {
-                        IsRecording = false;
-                        NativeMethods.UnhookWindowsHookEx(_hHook);
-                        _hHook = IntPtr.Zero;
-                        _hookProc = null;
-                        LimitReached?.Invoke(_events.Count);
-                    }
                 }
             }
         }
